@@ -38,6 +38,45 @@
   .combo-item:hover{background:rgba(164,30,26,.07)}
   .combo-item.muted{cursor:default}
   .pf-scope-h{font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-600); margin:2px 0 6px}
+  .ao-card{border-left:3px solid var(--red-700); padding:2px 0 2px 16px; margin:4px 0 14px}
+  .ao-kicker{font-size:11px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--red-700); margin-bottom:6px}
+  .ao-sec{padding:10px 0; border-bottom:1px solid var(--ink-200)}
+  .ao-sec:last-child{border-bottom:0}
+  .ao-h{display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap; font-weight:700; font-size:14px; color:var(--ink-900); margin-bottom:6px}
+  .ao-meta{font-weight:400; font-size:11px; color:var(--ink-500); background:var(--surface-2); border-radius:999px; padding:1px 9px}
+  .ao-sec p{margin:0 0 8px; font-size:13.5px; line-height:1.65; color:var(--ink-700)}
+  .ao-sec p:last-of-type{margin-bottom:0}
+  .ao-sec p.ao-bar{border-left:3px solid var(--ink-300); padding-left:12px}
+  .ao-empty{color:var(--ink-400); font-style:italic}
+  .ao-flag{color:var(--amber-600); font-size:12px; margin-top:6px}
+  .ao-pcs{display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin:4px 0 8px}
+  .ao-pc{border:1px solid var(--ink-200); border-radius:10px; padding:10px 12px; background:var(--surface); min-width:0}
+  .ao-pc-t{font-weight:700; font-size:14px; color:var(--ink-900)}
+  .ao-pc-c{font-size:11px; color:var(--ink-500); font-weight:400}
+  .ao-pc-h{font-size:10.5px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-500); margin:10px 0 4px}
+  .ao-ul{list-style:none; margin:0; padding:0}
+  .ao-ul li{position:relative; padding:3px 0 3px 20px; font-size:13px; line-height:1.5}
+  .ao-ul li::before{position:absolute; left:0; top:3px; font-weight:700}
+  .ao-ul li.pro::before{content:"\2713"; color:var(--green-600)}
+  .ao-ul li.con::before{content:"\2715"; color:var(--red-700)}
+  .ao-ul li.none{padding-left:0; color:var(--ink-400)}
+  .ao-ul li small{display:block; color:var(--ink-500); font-size:12.5px; margin-top:2px}
+  .ao-wc{font-size:10.5px; color:var(--ink-400); margin-left:6px}
+  .ao-wc.over{color:var(--amber-600); font-weight:700}
+  .ao-tbl{border-collapse:collapse; width:100%; font-size:12.5px}
+  .ao-tbl th,.ao-tbl td{border:1px solid var(--ink-200); padding:5px 8px; text-align:left; vertical-align:top}
+  .ao-tbl th{background:var(--surface-2); font-weight:700}
+  .ao-ev{color:var(--ink-500); font-style:italic}
+  .ao-dl{margin:0; display:grid; grid-template-columns:max-content 1fr; gap:4px 12px; font-size:13px}
+  .ao-dl dt{font-weight:700; color:var(--ink-600)}
+  .ao-dl dd{margin:0; min-width:0}
+  .ao-list{margin:0; padding-left:20px}
+  .ao-note{color:var(--ink-500); font-size:12px; margin-bottom:6px}
+  .ao-career{margin-bottom:16px}
+  .ao-career-h{font-size:15px; font-weight:800; color:var(--ink-900); margin:4px 0 8px; padding-bottom:4px; border-bottom:2px solid var(--ink-200)}
+  .ao-det{margin-top:6px}
+  .ao-det summary{cursor:pointer; font-size:12px; color:var(--red-700); font-weight:600}
+  .ao-det .rendered{margin-top:6px; max-height:420px}
   .bb.danger{background:transparent; color:#b91c1c; border-color:#fca5a5} .bb.danger:hover{background:#fef2f2}
   .bb:disabled{opacity:.45; cursor:not-allowed}
 
@@ -282,6 +321,7 @@
           <div id="genStepBar" style="display:none;background:#eef6ff;border:1px solid #cfe0f5;color:#1e497e;border-radius:10px;padding:9px 12px;font-size:13px;margin-bottom:10px"></div>
           <div class="help-hint" id="genOutDest" style="margin-top:0;margin-bottom:8px"></div>
           <textarea class="inp" id="genOutput" placeholder="After you run the prompt in Claude / ChatGPT, paste the result here."></textarea>
+          <div id="genOutPreview" style="display:none;margin-top:10px"><label class="fld">Formatted preview</label><div class="rendered" id="genOutPreviewBody" style="max-height:560px"></div></div>
           <div class="row" style="margin-top:10px">
             <button class="bb p" id="btnSaveOutput">Save output</button>
             <span class="muted small" id="saveHint"></span>
@@ -494,6 +534,116 @@ function renderMarkdown(md){
   }
   return html;
 }
+/* ===================== structured output rendering =====================
+   Prompt outputs are JSON. renderOutput() turns the known shapes into readable cards —
+   AI Comment ({"AIComment":{...}}), Pros & Cons ({"PCs":[...],"Summary","Recommendation"}) and
+   the skill pre-rating ({"skills":[{skill_id,level,...}]}) — pretty-prints any other JSON, and
+   falls back to markdown for plain text. Per-career sections (<!-- career:id -->) render one by one.
+   Word/sentence counts and a few automatic checks are shown to help review prompt output. */
+const AIC_SECTIONS=[['AI_Comment_InterestProfile','Interest Profile'],['AI_Comment_SkillsExperience','Skills & Experience'],['AI_Comment_LifestylePreferences','Lifestyle Preferences'],['AI_Comment_CareerBarriers','Career Barriers']];
+function aoInline(t){ return esc(String(t==null?'':t)).replace(/&lt;br\s*\/?&gt;/gi,'<br>').replace(/\*\*([^*]+?)\*\*/g,'<b>$1</b>'); }
+function aoWords(s){ const t=String(s||'').replace(/<br\s*\/?>/gi,' ').replace(/\*\*/g,'').trim(); return t?t.split(/\s+/).length:0; }
+function aoStats(s){ const p=String(s||'').replace(/<br\s*\/?>/gi,' ').replace(/\*\*/g,'').trim(); if(!p) return 'empty';
+  const w=p.split(/\s+/).length, n=(p.match(/[^.!?]+[.!?]+(?=\s|$)/g)||[p]).length; return n+' sentence'+(n===1?'':'s')+' · '+w+' words'; }
+function aoChecks(s, opts){ const f=[]; s=String(s||'');
+  if(opts&&opts.labelOk!==true&&/^\s*[A-Z][A-Za-z ]{2,24}:\s/.test(s.replace(/^\s*\*\*[^*]+\*\*:?/,''))) f.push('opens with a label and colon');
+  if(/\b\d{5,6}\b/.test(s.replace(/\$[\d,]+/g,''))) f.push('money without $ or commas');
+  const banned=s.match(/\b(tier|stage|entry requirements|core skills|match)\b/i); if(banned&&opts&&opts.banned) f.push('uses "'+banned[1]+'"');
+  if(/not (provided|listed|shown)|too (little|sparse)|missing data|no data/i.test(s)) f.push('mentions missing data');
+  if(/\b\d{2}-\d{4}\.\d{2}\b/.test(s)) f.push('names a SOC code');
+  return f; }
+function aoFlag(list){ return list.length?'<div class="ao-flag">Check: '+esc([...new Set(list)].join('; '))+'</div>':''; }
+function aoSec(title, s, paras, opts){ opts=opts||{};
+  const body=paras.length?paras.map(p=>`<p${opts.bars&&/^\*\*[^*]+\*\*\s*:/.test(p)?' class="ao-bar"':''}>${aoInline(p)}</p>`).join(''):'<p class="ao-empty">(empty)</p>';
+  return `<div class="ao-sec"><div class="ao-h"><span>${esc(title)}</span><span class="ao-meta">${aoStats(s)}</span></div>${body}${aoFlag(opts.checks||[])}</div>`; }
+// every top-level {...} block in the text that parses as JSON
+function aoJsonBlocks(s){ const out=[]; let i=0;
+  while((i=s.indexOf('{',i))!==-1){ let depth=0,inStr=false,bs=false,end=-1;
+    for(let j=i;j<s.length;j++){ const c=s[j];
+      if(inStr){ if(bs) bs=false; else if(c==='\\') bs=true; else if(c==='"') inStr=false; }
+      else if(c==='"') inStr=true; else if(c==='{') depth++; else if(c==='}'){ depth--; if(depth===0){ end=j; break; } } }
+    if(end<0) break;
+    try{ const v=JSON.parse(s.slice(i,end+1)); if(v&&typeof v==='object'){ out.push({start:i,end:end+1,val:v}); i=end+1; continue; } }catch(e){}
+    i++; }
+  return out; }
+function aoCareerName(code){ if(!code) return ''; const c=(typeof careerBySoc==='function')&&careerBySoc(code); if(c) return cName(c).replace(/\s+\d{2}-\d{4}\.\d{2}.*$/,'');
+  const r=(onetIndex||[]).find(x=>x.soc===code); return r?r.title:''; }
+function aoSkillName(id){ const g=/^G/.test(String(id))?String(id):'G'+id; return ((typeof t1Row==='function'&&t1Row(g))||{}).name||''; }
+function renderAIComment(c){
+  let h='<div class="ao-card"><div class="ao-kicker">AI Comment</div>';
+  AIC_SECTIONS.forEach(([k,title])=>{ const s=String(c[k]==null?'':c[k]); const bar=k==='AI_Comment_CareerBarriers';
+    h+=aoSec(title, s, s.split(/\n{2,}/).map(x=>x.replace(/\n/g,' ').trim()).filter(Boolean), {bars:bar, checks:aoChecks(s,{labelOk:bar, banned:true})}); });
+  const extra=Object.keys(c).filter(k=>!AIC_SECTIONS.some(x=>x[0]===k)); if(extra.length) h+=aoFlag(['unexpected key(s): '+extra.join(', ')]);
+  return h+'</div>'; }
+// "**Pros:**<br>*a<br>*b<br>**Cons:**<br>*c" -> {pros:[a,b], cons:[c]}; tolerates \n, -, •, numbering, plain "Pros:"
+function aoBullets(s){ const out={pros:[],cons:[]}; let cur=null;
+  String(s||'').split(/<br\s*\/?>|\n/i).forEach(l=>{ l=l.trim(); if(!l) return;
+    const m=l.match(/^\*{0,2}\s*(pros|cons)\b\s*\*{0,2}\s*(:)?\s*\*{0,2}\s*(.*)$/i);
+    if(m&&(m[2]||!m[3])){ cur=m[1].toLowerCase(); l=m[3].trim(); if(!l) return; }
+    const t=l.replace(/^(?:[*\-\u2022]|\d+[.)])\s*/,'').trim(); if(cur&&t) out[cur].push(t); });
+  return out; }
+function renderProsCons(v){
+  let h='<div class="ao-card"><div class="ao-kicker">Pros &amp; Cons</div><div class="ao-pcs">';
+  (v.PCs||[]).forEach(pc=>{ const code=pc.CareerCode||'', name=aoCareerName(code), issues=[];
+    const sh=aoBullets(pc.Short_PC), lp=aoBullets(pc.Long_PC_Pros).pros, lc=aoBullets(pc.Long_PC_Cons).cons;
+    h+=`<div class="ao-pc"><div class="ao-pc-t">${esc(name||code||'(no code)')}</div>${name?`<div class="ao-pc-c">${esc(code)}</div>`:''}`;
+    [['pros','Pros',lp,'pro'],['cons','Cons',lc,'con']].forEach(([k,label,long,cls])=>{
+      const n=Math.max(sh[k].length,long.length); h+=`<div class="ao-pc-h">${label} (${sh[k].length})</div><ul class="ao-ul">`;
+      for(let i=0;i<n;i++){ const s=sh[k][i], w=s?aoWords(s):0;
+        h+=`<li class="${cls}">${s?aoInline(s):'<span class="ao-empty">(no short bullet)</span>'}${s?`<span class="ao-wc${w>8?' over':''}">${w}w</span>`:''}${long[i]?`<small>${aoInline(long[i])}</small>`:''}</li>`;
+        if(w>8) issues.push('a short '+label.toLowerCase().slice(0,-1)+' is over 8 words');
+        if(long[i]&&aoWords(long[i])>40) issues.push('a long '+label.toLowerCase().slice(0,-1)+' is over 40 words'); }
+      if(!n) h+='<li class="none">(none)</li>';
+      h+='</ul>';
+      if(sh[k].length!==long.length) issues.push(label+': '+sh[k].length+' short vs '+long.length+' long');
+      if(sh[k].length>3) issues.push('more than 3 '+label.toLowerCase()); });
+    h+=aoFlag(issues.concat(aoChecks([pc.Short_PC,pc.Long_PC_Pros,pc.Long_PC_Cons].join(' '),{labelOk:true})))+'</div>'; });
+  h+='</div>';
+  const sum=String(v.Summary||''), parts=sum.split(/<br\s*\/?>\s*<br\s*\/?>|\n\s*\n/i);
+  const lines=x=>String(x||'').split(/<br\s*\/?>|\n/i).map(t=>t.trim()).filter(Boolean);
+  const st=aoStats(parts[0]), n0=(String(parts[0]).replace(/<br\s*\/?>/gi,' ').match(/[^.!?]+[.!?]+(?=\s|$)/g)||[]).length;
+  h+=aoSec('Summary', parts[0], lines(parts[0]), {checks:aoChecks(parts[0],{labelOk:true}).concat(n0&&(n0<2||n0>3)?['overview has '+n0+' sentences, expected 2 to 3']:[])});
+  if(parts.length>1){ const lim=parts.slice(1).join('<br>'); h+=aoSec('Limitations', lim, lines(lim), {bars:true, checks:aoChecks(lim,{labelOk:true})}); }
+  const rec=String(v.Recommendation||''), nr=(rec.replace(/<br\s*\/?>/gi,' ').match(/[^.!?]+[.!?]+(?=\s|$)/g)||[]).length;
+  h+=aoSec('Recommendation', rec, lines(rec), {checks:aoChecks(rec,{labelOk:true}).concat(nr>5?['has '+nr+' sentences, expected 3 to 5']:[])});
+  const extra=Object.keys(v).filter(k=>['PCs','Summary','Recommendation'].indexOf(k)<0); if(extra.length) h+=aoFlag(['unexpected key(s): '+extra.join(', ')]);
+  return h+'</div>'; }
+function renderPrerating(v){
+  const rows=(v.skills||[]).map(x=>{ const id=/^G/.test(String(x.skill_id))?String(x.skill_id):'G'+x.skill_id;
+    return `<tr><td>${esc(x.name||aoSkillName(id)||'')} <span class="ao-pc-c">${esc(id)}</span></td><td><b>${esc(x.level||x.status||'')}</b></td><td>${esc(x.entry_ref||x.job_ref||'')}</td><td class="ao-ev">${esc(x.evidence||'')}</td></tr>`; }).join('');
+  return `<div class="ao-card"><div class="ao-kicker">Skill pre-rating · ${(v.skills||[]).length} skill(s)</div>${rows?`<table class="ao-tbl"><thead><tr><th>Skill</th><th>Level</th><th>Entry</th><th>Evidence</th></tr></thead><tbody>${rows}</tbody></table>`:'<p class="ao-empty">No skills returned.</p>'}</div>`; }
+function renderJsonGeneric(v, depth){ depth=depth||0;
+  if(v==null) return '<span class="ao-empty">null</span>';
+  if(typeof v!=='object') return typeof v==='string'?aoInline(v).replace(/\n/g,'<br>'):esc(String(v));
+  if(Array.isArray(v)){
+    if(!v.length) return '<span class="ao-empty">[ ]</span>';
+    const flat=v.every(x=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.values(x).every(y=>y==null||typeof y!=='object'));
+    if(flat){ const cols=[...new Set(v.flatMap(x=>Object.keys(x)))];
+      return `<table class="ao-tbl"><thead><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${v.map(x=>`<tr>${cols.map(c=>`<td>${x[c]==null?'':renderJsonGeneric(x[c],depth+1)}</td>`).join('')}</tr>`).join('')}</tbody></table>`; }
+    return '<ol class="ao-list">'+v.map(x=>`<li>${renderJsonGeneric(x,depth+1)}</li>`).join('')+'</ol>'; }
+  return '<dl class="ao-dl">'+Object.keys(v).map(k=>`<dt>${esc(k.replace(/_/g,' '))}</dt><dd>${renderJsonGeneric(v[k],depth+1)}</dd>`).join('')+'</dl>'; }
+function renderJsonValue(v){
+  if(v.AIComment&&typeof v.AIComment==='object') return renderAIComment(v.AIComment);
+  if(Array.isArray(v.PCs)) return renderProsCons(v);
+  if(Array.isArray(v.skills)&&v.skills.every(x=>x&&x.skill_id!=null)) return renderPrerating(v);
+  return '<div class="ao-card ao-generic"><div class="ao-kicker">JSON</div>'+renderJsonGeneric(v)+'</div>'; }
+function renderOutputBody(text){
+  let s=String(text==null?'':text).trim(); if(!s) return '<span class="muted">(empty)</span>';
+  if(/^```/.test(s)&&/```$/.test(s)) s=s.replace(/^```[a-z]*\s*/i,'').replace(/\s*```$/,'');
+  if(/^"(PCs|AIComment|skills)"\s*:/.test(s)) s='{'+s+'}';   // the Pros & Cons example omits the outer braces
+  const blocks=aoJsonBlocks(s); if(!blocks.length) return renderMarkdown(text);
+  let h='', pos=0;
+  blocks.forEach(b=>{ const before=s.slice(pos,b.start).trim(); if(before) h+='<div class="ao-note">'+renderMarkdown(before)+'</div>'; h+=renderJsonValue(b.val); pos=b.end; });
+  const after=s.slice(pos).trim(); if(after) h+='<div class="ao-note">'+renderMarkdown(after)+'</div>';
+  return h; }
+function renderOutput(text){
+  const s=String(text==null?'':text);
+  if(s.indexOf('<!-- career:')<0) return renderOutputBody(s);
+  return s.split(/(?=<!-- career:[^\s>]+ -->)/).map(part=>{
+    const m=part.match(/^<!-- career:([^\s>]+) -->[ \t]*\r?\n(?:##[ \t]*(.+)\r?\n)?([\s\S]*)$/);
+    if(!m) return part.trim()?renderOutputBody(part):'';
+    return `<div class="ao-career"><div class="ao-career-h">${esc((m[2]||m[1]).trim())}</div>${renderOutputBody(m[3])}</div>`; }).join(''); }
+function looksStructured(v){ v=String(v||''); return /<!-- career:/.test(v)||/^\s*(```[a-z]*\s*)?\{/.test(v)||/"(AIComment|PCs)"\s*:/.test(v); }
 function toast(m){ const t=$('#toast'); t.textContent=m; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2200); }
 function markDirty(){ dirty=true; persistLocal(); try{localStorage.setItem(LS_CLEAN,'0');}catch(e){} renderStatus(); }
 function markClean(){ try{localStorage.setItem(LS_CLEAN,'1');}catch(e){} }
@@ -940,6 +1090,7 @@ function valueInputs(defs, values, order){
   return groupDefs(defs, order).map(grp=>`<div class="grp-head">${esc(grp.group)}</div>`+grp.items.map(f=>`<div class="field-block">
     <div class="fhd"><span class="badge ${bcls(f.kind)}">${f.kind}</span><label class="fld" style="margin:0">${esc(f.label||prettify(f.key))} <span class="muted" style="text-transform:none">(${esc(f.key)})</span></label></div>
     <textarea class="inp" data-key="${esc(f.key)}" style="min-height:${f.kind==='output'?'120':'54'}px">${esc(values[f.key]||'')}</textarea>
+    ${looksStructured(values[f.key])?`<details class="ao-det"><summary>Formatted view</summary><div class="rendered">${renderOutput(values[f.key])}</div></details>`:''}
   </div>`).join('')).join('');
 }
 window.openEntity=function(which,id){
@@ -1366,7 +1517,7 @@ $('#btnSaveOutput').addEventListener('click', ()=>{
   HISTORY.push({ id:uid('h'), createdAt:new Date().toISOString().slice(0,16).replace('T',' '), by:gh.uploader||'',
     recipeId:recipe.id, recipeTitle:recipe.title, personId:person&&person.id, personName:person?pName(person):'',
     careerId:career&&career.id, careerName:career?cName(career):'', prompt, output:out });
-  $('#genOutput').value=''; markDirty();
+  $('#genOutput').value=''; genOutPreview(); markDirty();
   if(genPipe){ const p=genPipeline();
     if(p && genPipe.step<p.recipeIds.length-1){ genPipe.step++; renderAll(); toast('Saved. → step '+(genPipe.step+1)+' / '+p.recipeIds.length); }
     else { renderAll(); toast('Saved. Pipeline complete ✓'); }
@@ -1381,7 +1532,7 @@ window.viewHistory=function(id){ const h=HISTORY.find(x=>x.id===id); if(!h)retur
   $('#viewBody').innerHTML=`<div class="muted small" style="margin-bottom:12px">${esc([h.personName,h.careerName].filter(Boolean).join(' · '))} — ${esc(h.createdAt||'')}${h.by?' · by '+esc(h.by):''}</div>
     <div class="hist-2col">
       <div><div class="between" style="margin-bottom:5px"><label class="fld" style="margin:0">Prompt used (snapshot)</label><button class="bb g sm" onclick="copyHist('prompt')">⧉ Copy</button></div><div class="preview" style="max-height:64vh">${esc(h.prompt)}</div></div>
-      <div><div class="between" style="margin-bottom:5px"><label class="fld" style="margin:0">Output</label><button class="bb g sm" onclick="copyHist('output')">⧉ Copy</button></div><div class="rendered" style="max-height:64vh">${renderMarkdown(h.output)}</div></div>
+      <div><div class="between" style="margin-bottom:5px"><label class="fld" style="margin:0">Output</label><button class="bb g sm" onclick="copyHist('output')">⧉ Copy</button></div><div class="rendered" style="max-height:64vh">${renderOutput(h.output)}</div></div>
     </div>`;
   showOverlay('viewOverlay');
 };
@@ -2197,6 +2348,9 @@ $('#matchSort').addEventListener('change', function(){ matchState.sort=this.valu
 let matchQT=null; $('#matchQuery').addEventListener('input', function(){ matchState.q=this.value; matchState.page=0; clearTimeout(matchQT); matchQT=setTimeout(renderMatches,180); });
 $('#matchBody').addEventListener('click', function(e){ const b=e.target.closest('[data-mp]'); if(!b) return; matchState.page+=(b.dataset.mp==='next'?1:-1); renderMatches(); const h=$('#view-matches'); if(h&&h.scrollIntoView) h.scrollIntoView({behavior:'smooth',block:'start'}); });
 $('#genRecipe').addEventListener('change', buildPicker);
+let genPrevT=null;
+function genOutPreview(){ const box=$('#genOutPreview'); if(!box) return; const v=$('#genOutput').value; if(!v.trim()){ box.style.display='none'; $('#genOutPreviewBody').innerHTML=''; return; } box.style.display=''; $('#genOutPreviewBody').innerHTML=renderOutput(v); }
+$('#genOutput').addEventListener('input', ()=>{ clearTimeout(genPrevT); genPrevT=setTimeout(genOutPreview,250); });
 $('#histFilter').addEventListener('change', renderHistory);
 $('#histPersonFilter').addEventListener('change', renderHistory);
 $('#histCareerFilter').addEventListener('change', renderHistory);
