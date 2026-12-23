@@ -321,7 +321,6 @@
           <div id="genStepBar" style="display:none;background:#eef6ff;border:1px solid #cfe0f5;color:#1e497e;border-radius:10px;padding:9px 12px;font-size:13px;margin-bottom:10px"></div>
           <div class="help-hint" id="genOutDest" style="margin-top:0;margin-bottom:8px"></div>
           <textarea class="inp" id="genOutput" placeholder="After you run the prompt in Claude / ChatGPT, paste the result here."></textarea>
-          <div id="genOutPreview" style="display:none;margin-top:10px"><label class="fld">Formatted preview</label><div class="rendered" id="genOutPreviewBody" style="max-height:560px"></div></div>
           <div class="row" style="margin-top:10px">
             <button class="bb p" id="btnSaveOutput">Save output</button>
             <span class="muted small" id="saveHint"></span>
@@ -329,6 +328,10 @@
         </div>
       </div>
       <div class="stack">
+        <div class="card pad" id="genOutPreview" style="display:none">
+          <div class="sec-title">Output preview</div>
+          <div class="rendered" id="genOutPreviewBody" style="max-height:75vh"></div>
+        </div>
         <div class="card pad">
           <div class="between" style="margin-bottom:10px">
             <div class="sec-title" style="margin:0">Assembled prompt</div>
