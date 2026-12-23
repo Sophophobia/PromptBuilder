@@ -563,9 +563,17 @@ function aoJsonBlocks(s){ const out=[]; let i=0;
       if(inStr){ if(bs) bs=false; else if(c==='\\') bs=true; else if(c==='"') inStr=false; }
       else if(c==='"') inStr=true; else if(c==='{') depth++; else if(c==='}'){ depth--; if(depth===0){ end=j; break; } } }
     if(end<0) break;
-    try{ const v=JSON.parse(s.slice(i,end+1)); if(v&&typeof v==='object'){ out.push({start:i,end:end+1,val:v}); i=end+1; continue; } }catch(e){}
+    const v=aoParseLenient(s.slice(i,end+1)); if(v&&typeof v==='object'){ out.push({start:i,end:end+1,val:v}); i=end+1; continue; }
     i++; }
   return out; }
+// JSON.parse, retried with raw newlines/tabs inside strings escaped and trailing commas dropped (models often emit both)
+function aoParseLenient(t){ try{ return JSON.parse(t); }catch(e){}
+  let o='', inStr=false, bs=false;
+  for(const c of t){ if(inStr){ if(bs) bs=false; else if(c==='\\') bs=true; else if(c==='"') inStr=false;
+      o+= c==='\n'?'\\n': c==='\r'?'': c==='\t'?'\\t': c; }
+    else { if(c==='"') inStr=true; o+=c; } }
+  o=o.replace(/,(\s*[}\]])/g,'$1');
+  try{ return JSON.parse(o); }catch(e){ return null; } }
 function aoCareerName(code){ if(!code) return ''; const c=(typeof careerBySoc==='function')&&careerBySoc(code); if(c) return cName(c).replace(/\s+\d{2}-\d{4}\.\d{2}.*$/,'');
   const r=(onetIndex||[]).find(x=>x.soc===code); return r?r.title:''; }
 function aoSkillName(id){ const g=/^G/.test(String(id))?String(id):'G'+id; return ((typeof t1Row==='function'&&t1Row(g))||{}).name||''; }
