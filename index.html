@@ -644,6 +644,98 @@ function renderOutput(text){
     if(!m) return part.trim()?renderOutputBody(part):'';
     return `<div class="ao-career"><div class="ao-career-h">${esc((m[2]||m[1]).trim())}</div>${renderOutputBody(m[3])}</div>`; }).join(''); }
 function looksStructured(v){ v=String(v||''); return /<!-- career:/.test(v)||/^\s*(```[a-z]*\s*)?\{/.test(v)||/"(AIComment|PCs)"\s*:/.test(v); }
+/* ===================== SelectedCareers =====================
+   Pros & Cons v2 takes the person's 1-3 shortlisted careers as one JSON array (SelectedCareers). It is
+   assembled when the prompt is built and never stored: the careers come from the person's Top 3 choices
+   (top_3_choices; Generate can override them for one run) and each entry is built from that career's
+   catalog fields, in the shape the server sends. Qualified/Potential wage follow the prompt's own skill
+   rule (core requirements met at Senior, Mid or Entry); Job_Outlook uses the product's bands
+   (<= 2% Below Average, 3-5% Average, >= 6% Bright). */
+function top3Socs(person){ return (String((person&&person.values&&person.values.top_3_choices)||'').match(/\d{2}-\d{4}\.\d{2}/g)||[]).slice(0,3); }
+let scRecCache={};
+function scCareer(soc){
+  const c=careerBySoc(soc); if(c) return c;
+  const r=scRecCache[soc];
+  if(r&&!r._loading) return r._err?{title:soc, values:{}}:{title:r.career_title||soc, values:r};
+  if(!r&&gh.owner&&gh.repo&&gh.token){ scRecCache[soc]={_loading:true};
+    ghReadFile('onet/'+soc+'.json').then(t=>{ scRecCache[soc]=JSON.parse(t); }).catch(e=>{ scRecCache[soc]={_err:String(e&&e.message||e)}; }).then(()=>computeGen()); }
+  return null; }
+function mdTableRows(md){ return String(md||'').split(/\r?\n/).map(l=>l.trim()).filter(l=>/^\|/.test(l)&&!/^\|\s*-{3}/.test(l)).map(l=>l.replace(/^\|/,'').replace(/\|$/,'').split('|').map(s=>s.trim())); }
+function scSkillReq(md){ const L={Beginner:1,Intermediate:2,Advanced:3};
+  return mdTableRows(md).filter(c=>/^G\d+$/.test(c[0])).map(c=>({id:c[0], name:c[1], core:c[2]==='yes', entry:L[c[3]]||null, mid:L[c[4]]||null, senior:L[c[5]]||null})); }
+function scWages(md){ const w={}; String(md||'').replace(/\|\s*(Entry|Mid|Senior)\s*\|\s*([\d,]+)\+?\s*\|/g,(m,l,n)=>{ w[l]=parseInt(n.replace(/,/g,''),10); return m; });
+  const p=String(md||'').match(/employment change\):\s*([+-]?\d+)%/); w.pct=p?parseInt(p[1],10):null;
+  w.band=w.pct==null?null:(w.pct<=2?'Below Average':(w.pct<=5?'Average':'Bright')); return w; }
+function scPersonSkills(person){ const R={None:0,Beginner:1,Intermediate:2,Advanced:3}, m={};
+  String((person.values&&person.values.existing_skills)||'').replace(/\((G\d+)\):\s*(None|Beginner|Intermediate|Advanced)/g,(x,id,lv)=>{ m[id]=R[lv]; return x; }); return m; }
+// highest stage whose every applicable core requirement is met; null = below Entry; undefined = cannot assess
+function scReached(person, req){ const core=req.filter(r=>r.core); if(!core.length) return undefined; const have=scPersonSkills(person);
+  for(const st of ['Senior','Mid','Entry']){ const k=st.toLowerCase(), app=core.filter(r=>r[k]); if(!app.length) continue; if(app.every(r=>(have[r.id]||0)>=r[k])) return st; }
+  return null; }
+function scInterest(person, c){ if(typeof ONETI==='undefined'||!ONETI) return null; const soc=careerSoc(c); const sets=matchScoreSets(person); if(!soc||!sets.length) return null;
+  const tg=computeMatchTiers(parseScores6(person.values[sets[0][0]])); const t=tg&&tg.tier&&tg.tier[soc]; return t?t.charAt(0).toUpperCase()+t.slice(1):null; }
+function scPersonStates(person){ try{ const raw=JSON.parse((person.values&&person.values.intake_raw)||'{}'); const s=raw.life&&raw.life.lp_states; if(Array.isArray(s)&&s.filter(Boolean).length) return s.filter(Boolean); }catch(e){}
+  const m=String((person.values&&person.values.lifestyle)||'').match(/State\(s\)[^:\n]*:\s*([^\n]+)/); return m?m[1].split(/\s*,\s*/).map(x=>x.trim()).filter(Boolean):[]; }
+function scLicense(person, md){
+  if(!String(md||'').trim()) return null;                                   // unknown: CareerOneStop lookup failed
+  const states=scPersonStates(person);
+  if(/^No active personal licence/.test(String(md).trim())) return (states.length?states:['Any state']).map(s=>({State:s, Licenses:'none'}));
+  const rows=mdTableRows(md).filter(c=>c[0]&&c[0]!=='state').map(c=>({state:c[0], Licence:c[1], Type:c[2]||null, Education:c[3]||null, Exam:c[4]||null}));
+  const pack=list=>list.length?list.map(r=>({Licence:r.Licence, Type:r.Type, Education:r.Education, Exam:r.Exam})):'none';
+  const out=(states.length?states:[...new Set(rows.map(r=>r.state).filter(s=>s!=='Federal Agencies'))]).map(s=>({State:s, Licenses:pack(rows.filter(r=>r.state===s))}));
+  const fed=rows.filter(r=>r.state==='Federal Agencies'); if(fed.length) out.push({State:'Federal', Licenses:pack(fed)});
+  return out; }
+function scPersonLimits(person){ return String((person.values&&person.values.career_barriers)||'').split(/\r?\n/).map(l=>l.match(/^\s*-\s+(.+?)\s*$/)).filter(Boolean).map(m=>m[1]); }
+function scBarriers(person, md){ const rows=mdTableRows(md).filter(c=>c.length>=2&&/^[01]$/.test(c[1])); if(!rows.length) return null;
+  return scPersonLimits(person).map(l=>{ const r=rows.find(x=>x[0].toLowerCase()===l.toLowerCase()); return {Limitation:r?r[0]:l, Impact:r?r[1]==='1':null}; }); }
+function scObject(person, c, soc){
+  const v=c.values||{}, title=String(c.title||v.career_title||soc).replace(/\s+\d{2}-\d{4}\.\d{2}.*$/,'');
+  const req=scSkillReq(v.skill_requirements), w=scWages(v.salary), reached=scReached(person, req), order=['Entry','Mid','Senior'];
+  const at=st=>st&&w[st]!=null?w[st]+' ('+st+' level)':null;
+  let qual=null, pot=null;
+  if(reached!==undefined){ qual=reached?at(reached):null; pot=at(reached?order[order.indexOf(reached)+1]:'Entry'); }
+  return { JobTitle:title, SOC_Code:soc, Interest_Match:scInterest(person,c),
+    Skill_Requirment:req.filter(r=>r.core).map(r=>({SkillID:parseInt(r.id.slice(1),10), SkillName:r.name, EntryLevel:r.entry, MidLevel:r.mid, SeniorLevel:r.senior})),
+    License_Requirement:scLicense(person, v.license_requirements), Qualified_Wage:qual, Potential_Wage:pot, Job_Outlook:w.band,
+    Barrier_Impact:scBarriers(person, v.barrier_impact), MedianSalary:w.Mid!=null?w.Mid:null }; }
+function selectedCareersFor(person){
+  const socs=(Array.isArray(genState.selSocs)&&genState.personId===person.id?genState.selSocs:top3Socs(person)).filter(Boolean).slice(0,3);
+  if(!socs.length) return '';
+  const cs=socs.map(scCareer); if(cs.some(x=>!x)) return '[loading the selected careers from the O*NET catalog…]';
+  return JSON.stringify(cs.map((c,i)=>scObject(person,c,socs[i])), null, 2); }
+
+/* small O*NET occupation combobox: occComboHTML(id, soc, onPick) */
+const OCC_COMBO={};
+function occTitle(soc){ const r=soc&&(onetIndex||[]).find(x=>x.soc===soc); return r?r.title:''; }
+function occComboHTML(id, soc, onPick){ OCC_COMBO[id]=onPick; if(!onetIndex) ensureOnetIndex();
+  const val=soc?((occTitle(soc)?occTitle(soc)+' ':'')+'('+soc+')'):'';
+  return `<div class="combo" style="flex:1;min-width:220px"><div style="display:flex;gap:6px"><input class="inp" id="${id}-in" autocomplete="off" placeholder="Type to search O*NET occupations…" value="${esc(val)}" oninput="occComboFilter('${id}',this.value)" onfocus="occComboFilter('${id}',this.value)" onblur="occComboBlur('${id}')" style="flex:1">${soc?`<button class="bb g sm" type="button" title="Clear" onclick="occComboPick('${id}','')">✕</button>`:''}</div><div id="${id}-list" class="combo-list" style="display:none"></div></div>`; }
+window.occComboFilter=function(id,q){ const list=document.getElementById(id+'-list'); if(!list) return;
+  if(!onetIndex){ list.innerHTML='<div class="combo-item muted">Loading occupations…</div>'; list.style.display='block'; ensureOnetIndex(); return; }
+  q=(q||'').trim().toLowerCase(); const rows=q?onetIndex.filter(r=>r.title.toLowerCase().includes(q)||String(r.soc).includes(q)):onetIndex;
+  list.innerHTML=rows.slice(0,40).map(r=>`<div class="combo-item" onmousedown="occComboPick('${id}','${esc(String(r.soc))}')">${esc(r.title)} <span class="muted">(${esc(r.soc)})</span></div>`).join('')+(rows.length>40?`<div class="combo-item muted">${rows.length-40} more — keep typing…</div>`:'')||'<div class="combo-item muted">No match</div>';
+  list.style.display='block'; };
+window.occComboBlur=function(id){ setTimeout(()=>{ const l=document.getElementById(id+'-list'); if(l) l.style.display='none'; },160); };
+window.occComboPick=function(id,soc){ const f=OCC_COMBO[id]; if(f) f(soc); };
+
+/* Generate: the 1-3 careers fed to SelectedCareers, prefilled from the person's Top 3 */
+function genSelSocs(){ return (Array.isArray(genState.selSocs)?genState.selSocs:top3Socs(personById(genState.personId))).concat(['','','']).slice(0,3); }
+function renderGenSelCareers(){ const box=$('#genSelCareers'); if(!box) return; const s=genSelSocs(), over=Array.isArray(genState.selSocs);
+  box.innerHTML='<div style="height:10px"></div><label class="fld">Selected careers → <code class="tok">selected_careers</code> (1–3)</label>'+
+    [0,1,2].map(i=>'<div class="row" style="gap:6px;margin-bottom:6px;align-items:center"><span class="chip">'+(i+1)+'</span>'+occComboHTML('gsc'+i, s[i], soc=>{ const a=genSelSocs().slice(); a[i]=soc; genState.selSocs=a; renderGenSelCareers(); computeGen(); })+'</div>').join('')+
+    '<div class="help-hint">'+(over?'Changed for this run only — <a href="#" onclick="genState.selSocs=null;renderGenSelCareers();computeGen();return false">reset to the person\'s Top 3</a>.':'From the person\'s Top 3 choices. Change a slot to try another shortlist; the person is not changed.')+'</div>'; }
+
+/* People editor: top_3_choices as three O*NET pickers writing "1. Title (SOC)" lines */
+let PT3=['','',''];
+function pt3Serialize(){ return PT3.filter(Boolean).map((s,i)=>(i+1)+'. '+(occTitle(s)||s)+' ('+s+')').join('\n'); }
+function pt3Render(){ const box=document.getElementById('pt3box'); if(!box) return;
+  box.innerHTML=[0,1,2].map(i=>'<div class="row" style="gap:6px;margin-bottom:6px;align-items:center"><span class="chip">'+(i+1)+'</span>'+occComboHTML('pt3c'+i, PT3[i], soc=>{ PT3[i]=soc; const ta=document.querySelector('textarea[data-key="top_3_choices"]'); if(ta) ta.value=pt3Serialize(); pt3Render(); })+'</div>').join(''); }
+function top3EditorHTML(f, value){ const socs=(String(value||'').match(/\d{2}-\d{4}\.\d{2}/g)||[]).slice(0,3); PT3=socs.concat(['','','']).slice(0,3);
+  const legacy=String(value||'').trim()&&!socs.length;
+  setTimeout(pt3Render,0);
+  return `<div class="field-block"><div class="fhd"><span class="badge ${bcls(f.kind)}">${f.kind}</span><label class="fld" style="margin:0">${esc(f.label||prettify(f.key))} <span class="muted" style="text-transform:none">(${esc(f.key)})</span></label></div>
+    <textarea data-key="${esc(f.key)}" style="display:none">${esc(value||'')}</textarea><div id="pt3box"></div>
+    ${legacy?`<div class="help-hint">Saved as plain text without SOC codes: <i>${esc(String(value).replace(/\n/g,' · '))}</i> — pick the occupations above to replace it.</div>`:''}</div>`; }
 function toast(m){ const t=$('#toast'); t.textContent=m; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2200); }
 function markDirty(){ dirty=true; persistLocal(); try{localStorage.setItem(LS_CLEAN,'0');}catch(e){} renderStatus(); }
 function markClean(){ try{localStorage.setItem(LS_CLEAN,'1');}catch(e){} }
@@ -801,7 +893,7 @@ function assembleRecipe(recipe, person, career){
   const cell=(which,k,val)=>{ if(val==null||val===''){ missing.push(which+'.'+k); return '[MISSING]'; } const keep=cs[which+'.'+k]; return (keep&&keep.length)?filterTableColumns(val,keep):val; };
   // Derived person fields: the interest match is for the career being assembled; the
   // income estimate falls back to the saved Intake answers when the field is empty.
-  const pval=k=>{ if(!person) return ''; if(k==='interest_match'){ const t=interestMatchText(person,career); if(t) return t; } if(k==='required_income'&&!String(person.values[k]||'').trim()){ const t=requiredIncomeFromRaw(person); if(t) return t; } return person.values[k]; };
+  const pval=k=>{ if(!person) return ''; if(k==='interest_match'){ const t=interestMatchText(person,career); if(t) return t; } if(k==='selected_careers'){ const t=selectedCareersFor(person); if(t) return t; } if(k==='required_income'&&!String(person.values[k]||'').trim()){ const t=requiredIncomeFromRaw(person); if(t) return t; } return person.values[k]; };
   (recipe.personKeys||[]).forEach(k=>{ blocks.push('## '+labelOf('person',k)+'\n\n'+cell('person',k, pval(k))); });
   (recipe.careerKeys||[]).forEach(k=>{ blocks.push('## '+labelOf('career',k)+'\n\n'+cell('career',k, career?career.values[k]:'')); });
   (recipe.libraryKeys||[]).forEach(k=>{
@@ -841,7 +933,7 @@ function renderCounts(){ $('#cntPeople').textContent=DB.people.length; $('#cntCa
 function renderStatus(msg){ const el=$('#dataStatus'); if(msg){ el.textContent=msg; el.className='status-pill'; return; } if(storageFull){ el.textContent='⚠ storage full — Commit now'; el.className='status-pill dirty'; return; } el.textContent=dirty?'● unsaved changes':'✓ saved'; el.className='status-pill'+(dirty?' dirty':''); }
 
 /* ---- generate ---- */
-let genState={recipeId:'', personId:'', careerId:'', candCareerId:''}; let genPipe=null; let genCurrent=null; let genRawText=''; let genViewMode='rendered';
+let genState={recipeId:'', personId:'', careerId:'', candCareerId:'', selSocs:null}; let genPipe=null; let genCurrent=null; let genRawText=''; let genViewMode='rendered';
 function genPipeline(){ return genPipe?DB.pipelines.find(p=>p.id===genPipe.id):null; }
 function genActiveRecipe(){
   if(genPipe){ const p=genPipeline(); if(!p||!p.recipeIds.length) return null; const rid=p.recipeIds[Math.min(genPipe.step,p.recipeIds.length-1)]; return DB.recipes.find(r=>r.id===rid)||null; }
@@ -884,9 +976,11 @@ function buildPicker(){
     title.textContent=cand?'2 · Pick a person + candidate career':'2 · Pick a person';
     area.innerHTML='<select class="inp" id="genPersonSel"><option value="">— select person —</option>'+DB.people.map(p=>`<option value="${p.id}">${esc(pName(p))}</option>`).join('')+'</select>'+
       (cand?'<div style="height:8px"></div><div class="row" style="gap:6px"><select class="inp" id="genCandSel" style="flex:1"></select><button class="bb g sm" onclick="genFindOnet()" title="Search the 923-occupation O*NET catalog">⬇ Find in O*NET</button></div><div class="help-hint">Candidate career is used for this prompt only — it is not linked to the person.</div>':'');
+    const scOn=!!(rc&&(rc.personKeys||[]).indexOf('selected_careers')>=0); if(scOn) area.insertAdjacentHTML('beforeend','<div id="genSelCareers"></div>');
     const ps=$('#genPersonSel'); if(DB.people.some(p=>p.id===genState.personId)) ps.value=genState.personId;
-    ps.addEventListener('change',()=>{ genState.personId=ps.value; if(cand) fillCandSel(); computeGen(); });
+    ps.addEventListener('change',()=>{ genState.personId=ps.value; genState.selSocs=null; if(cand) fillCandSel(); if(scOn) renderGenSelCareers(); computeGen(); });
     if(cand) fillCandSel();
+    if(scOn) renderGenSelCareers();
   }
   computeGen();
 }
@@ -1087,7 +1181,7 @@ function renderHistory(){
 let editCtx=null;
 function valueInputs(defs, values, order){
   if(!defs.length) return '<div class="muted small">No fields defined. Use "Manage fields".</div>';
-  return groupDefs(defs, order).map(grp=>`<div class="grp-head">${esc(grp.group)}</div>`+grp.items.map(f=>`<div class="field-block">
+  return groupDefs(defs, order).map(grp=>`<div class="grp-head">${esc(grp.group)}</div>`+grp.items.map(f=>f.key==='top_3_choices'?top3EditorHTML(f, values[f.key]):`<div class="field-block">
     <div class="fhd"><span class="badge ${bcls(f.kind)}">${f.kind}</span><label class="fld" style="margin:0">${esc(f.label||prettify(f.key))} <span class="muted" style="text-transform:none">(${esc(f.key)})</span></label></div>
     <textarea class="inp" data-key="${esc(f.key)}" style="min-height:${f.kind==='output'?'120':'54'}px">${esc(values[f.key]||'')}</textarea>
     ${looksStructured(values[f.key])?`<details class="ao-det"><summary>Formatted view</summary><div class="rendered">${renderOutput(values[f.key])}</div></details>`:''}
